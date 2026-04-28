@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from secrets import token_urlsafe
+from secrets import randbelow
 
 from flask import Blueprint, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -49,8 +49,9 @@ def _can_manage_vagas(raw_status: str | None) -> bool:
 
 
 def _generate_email_token() -> tuple[str, str]:
-    token = token_urlsafe(32)
-    expires_at = (datetime.utcnow() + timedelta(hours=24)).isoformat()
+    # Código numérico de 5 dígitos para validação por e-mail.
+    token = f"{randbelow(100000):05d}"
+    expires_at = (datetime.utcnow() + timedelta(minutes=15)).isoformat()
     return token, expires_at
 
 
@@ -228,32 +229,55 @@ def cadastro():
         conn.close()
         session["recrutador_cadastro_concluido"] = True
         flash(cnpj_msg, "info")
-        flash("Cadastro de recrutador enviado com sucesso. Valide o e-mail antes de tentar acessar.", "success")
+        flash("Cadastro de recrutador enviado com sucesso. Enviamos um código de 5 números para validar seu e-mail.", "success")
         if antifraude_status == "suspeito":
             flash("O cadastro da empresa foi sinalizado para revisão preventiva de segurança.", "info")
         flash(mensagem_envio, "info")
-        return redirect(url_for("recrutador.login"))
+        return redirect(url_for("recrutador.validar_email", email=dados["email"]))
 
     return render_template("recrutador/cadastro.html", captcha_question=generate_captcha("recrutador_cadastro"))
 
 
-@recrutador_bp.route("/validar-email")
+@recrutador_bp.route("/validar-email", methods=["GET", "POST"])
 def validar_email():
-    token = (request.args.get("token", "") or "").strip()
-    if not token:
-        flash("Token de validação ausente.", "error")
-        return redirect(url_for("recrutador.login"))
+    email = normalize_email(request.values.get("email", ""))
+    token = (request.values.get("token", "") or "").strip()
+
+    if request.method == "GET":
+        return render_template("recrutador/validar_email.html", email=email)
+
+    if not email:
+        flash("Informe o e-mail do recrutador para validar.", "error")
+        return redirect(url_for("recrutador.validar_email"))
+
+    if not token or len(token) != 5 or not token.isdigit():
+        flash("Informe o código de 5 números enviado para o e-mail.", "error")
+        return redirect(url_for("recrutador.validar_email", email=email))
 
     conn = get_connection()
     recrutador = conn.execute(
-        "SELECT id, email, email_verificado, email_token_expires_at FROM recrutadores WHERE email_token = ?",
-        (token,),
+        """
+        SELECT id, email, email_verificado, email_token, email_token_expires_at
+        FROM recrutadores
+        WHERE email = ?
+        """,
+        (email,),
     ).fetchone()
 
     if not recrutador:
         conn.close()
-        flash("Token de validação inválido ou já utilizado.", "error")
+        flash("Não encontramos recrutador com esse e-mail.", "error")
+        return redirect(url_for("recrutador.validar_email"))
+
+    if int(recrutador["email_verificado"] or 0) == 1:
+        conn.close()
+        flash("Este e-mail já está validado. Faça login para continuar.", "info")
         return redirect(url_for("recrutador.login"))
+
+    if (recrutador["email_token"] or "").strip() != token:
+        conn.close()
+        flash("Código de validação inválido.", "error")
+        return redirect(url_for("recrutador.validar_email", email=email))
 
     expires_at = recrutador["email_token_expires_at"] or ""
     try:
@@ -263,8 +287,8 @@ def validar_email():
 
     if expirado:
         conn.close()
-        flash("O token de validação expirou. Solicite um novo envio.", "error")
-        return redirect(url_for("recrutador.login"))
+        flash("O código de validação expirou. Solicite um novo envio.", "error")
+        return redirect(url_for("recrutador.validar_email", email=email))
 
     conn.execute(
         """
@@ -307,7 +331,7 @@ def reenviar_validacao():
     mensagem_envio = _emitir_token_para_recrutador(conn, recrutador["id"], recrutador["email"])
     conn.close()
     flash(mensagem_envio, "info")
-    return redirect(url_for("recrutador.login"))
+    return redirect(url_for("recrutador.validar_email", email=email))
 
 
 @recrutador_bp.route("/login", methods=["GET", "POST"])
@@ -328,8 +352,8 @@ def login():
 
         if recrutador and check_password_hash(recrutador["password"], password):
             if int(recrutador["email_verificado"] or 0) != 1:
-                flash("Antes de acessar, valide o e-mail do recrutador pelo token enviado.", "error")
-                return redirect(url_for("recrutador.login"))
+                flash("Antes de acessar, valide o e-mail do recrutador com o código enviado.", "error")
+                return redirect(url_for("recrutador.validar_email", email=email))
 
             status = (recrutador["status"] or "").strip().lower()
             if status == "ativo":

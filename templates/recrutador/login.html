@@ -62,9 +62,10 @@
                     <button class="btn btn-primary full" type="submit">Entrar como recrutador</button>
                 </form>
                 <form method="post" action="{{ url_for('recrutador.reenviar_validacao') }}" class="candidate-form">
-                    <div class="form-group"><label>Reenviar token de validação</label><input type="email" name="email" placeholder="Digite o e-mail do recrutador" required></div>
-                    <button class="btn btn-secondary full" type="submit">Reenviar token</button>
+                    <div class="form-group"><label>Reenviar código de validação</label><input type="email" name="email" placeholder="Digite o e-mail do recrutador" required></div>
+                    <button class="btn btn-secondary full" type="submit">Reenviar código</button>
                 </form>
+                <p class="form-help"><a href="{{ url_for('recrutador.validar_email') }}">Já tenho um código de validação</a></p>
             </section>
         </div>
     </main>
